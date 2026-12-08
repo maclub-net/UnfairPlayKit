@@ -79,6 +79,10 @@ void up_sha1(const uint8_t *bytes, size_t length, uint8_t output[20]) {
     CC_SHA1(bytes, (CC_LONG)length, output);
 }
 
+void up_md5(const uint8_t *bytes, size_t length, uint8_t output[16]) {
+    CC_MD5(bytes, (CC_LONG)length, output);
+}
+
 void up_sha384(const uint8_t *bytes, size_t length, uint8_t output[48]) {
     CC_SHA384(bytes, (CC_LONG)length, output);
 }

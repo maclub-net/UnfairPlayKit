@@ -18,10 +18,10 @@ macOS 上的 FairPlay 工具包，API 与上游 Go 版 `unfairplay` CLI 对齐�
 ## 安装
 
 ```swift
-.package(url: "https://github.com/maclub-net/UnfairPlayKit.git", from: "0.2.0")
+.package(url: "https://github.com/maclub-net/UnfairPlayKit.git", from: "0.3.0")
 ```
 
-按需引入 `UnfairPlayCore`（Swift 层，含资源）或 `CUnfairPlay`（C API）。
+按需引入 `UnfairPlayCore`（Swift 层）或 `CUnfairPlay`（C API）。
 
 ## 功能
 
@@ -119,9 +119,8 @@ let report = store.scan()
 
 ```
 Sources/
-  CUnfairPlay/          C 核心：IPA/ZIP、SINF/SUPF、Mach-O、license、模型、解密、recovery
+  CUnfairPlay/          C 核心：IPA/ZIP、SINF/SUPF、Mach-O、license、模型、解密、typed recovery
   UnfairPlayCore/       Swift API、manifest、模型目录、原生 setup/recovery
-    Resources/          recovery 解释器资产（模型、compact CFG、frame、kernels）
 Tests/UnfairPlayCoreTests/
 ```
 
@@ -133,8 +132,8 @@ swift test
 ```
 
 测试使用合成 fixture；账号级产物（`*.ipa`、`*.sinf`、`*.supf`、硬件 MAC 等）
-不入库，见 `.gitignore`。`Sources/UnfairPlayCore/Resources/` 下的解释器资产是
-包资源，随包发布。
+不入库，见 `.gitignore`。recovery 针对采集到的 FairPlay 文件运行结构化
+typed-enrollment 流程，不需要任何提取自 `fairplayd` 的资产。
 
 ## 声明
 

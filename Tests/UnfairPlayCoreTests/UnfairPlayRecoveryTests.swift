@@ -4,110 +4,66 @@ import Testing
 
 @testable import UnfairPlayCore
 
-@Suite("Native recovery assets")
-struct UnfairPlayRecoveryAssetsTests {
-    @Test("Every generated interpreter asset is present and shaped like the Go assets")
-    func assetsLoad() throws {
-        let assets = try UnfairPlayRecoveryAssets.load()
-        #expect(assets.model.starts(with: [0x1f, 0x8b]))
-        #expect(assets.compactProfile.starts(with: [0x1f, 0x8b]))
-        #expect(assets.safeExtracted.starts(with: [0x1f, 0x8b]))
-        #expect(assets.frame.starts(with: [0x1f, 0x8b]))
-        #expect(assets.kernels.starts(with: Array("UPKR1".utf8)))
-        #expect(assets.compactProfile.count > 1_000_000)
-        #expect(assets.safeExtracted.count > 100_000)
+@Suite("Typed recovery")
+struct UnfairPlayTypedRecoveryTests {
+    private func makeDirectory() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("unfairplay-typed-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
     }
 
-    @Test("A run without capture mappings loads every asset and fails with a real diagnostic")
-    func runWithoutMappings() throws {
-        let assets = try UnfairPlayRecoveryAssets.load()
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("unfairplay-recovery-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    private func write(_ data: Data, to url: URL, mode: Int = 0o600) throws {
+        try data.write(to: url)
+        try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: url.path)
+    }
+
+    @Test("Typed recovery requires captured FairPlay files")
+    func requiresMappings() throws {
+        let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let hardware = directory.appendingPathComponent("iomac.bin")
-        try Data([0x02, 0x00, 0x5a, 0x00, 0x00, 0x01]).write(to: hardware)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: hardware.path)
+        try write(Data([0x02, 0x00, 0x5a, 0x00, 0x00, 0x01]), to: hardware)
 
-        let context = up_context_create(nil)
-        let contextValue = try #require(context)
-        defer { up_context_free(contextValue) }
-
-        var status: Int32 = 0
-        try assets.model.withUnsafeBytes { model in
-            try assets.compactProfile.withUnsafeBytes { compact in
-                try assets.safeExtracted.withUnsafeBytes { extracted in
-                    try assets.frame.withUnsafeBytes { frame in
-                        try assets.kernels.withUnsafeBytes { kernels in
-                            try hardware.path.withCString { hardwarePath in
-                                "/Applications/Synthetic.app/Synthetic".withCString { executable in
-                                    var value = up_recovery_assets()
-                                    value.model_gz = model.bindMemory(to: UInt8.self).baseAddress
-                                    value.model_gz_length = model.count
-                                    value.compact_cfg_gz = compact.bindMemory(to: UInt8.self).baseAddress
-                                    value.compact_cfg_gz_length = compact.count
-                                    value.safe_extracted_gz = extracted.bindMemory(to: UInt8.self).baseAddress
-                                    value.safe_extracted_gz_length = extracted.count
-                                    value.frame_gz = frame.bindMemory(to: UInt8.self).baseAddress
-                                    value.frame_gz_length = frame.count
-                                    value.kernels = kernels.bindMemory(to: UInt8.self).baseAddress
-                                    value.kernels_length = kernels.count
-                                    var options = up_recovery_options()
-                                    options.hardware_path = hardwarePath
-                                    options.executable_path = executable
-                                    var result = up_recovery_result()
-                                    defer { up_recovery_result_free(&result) }
-                                    status = up_recovery_run(contextValue, &value, &options, &result)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+        let context = try #require(up_context_create(nil))
+        defer { up_context_free(context) }
+        var result = up_recovery_result()
+        defer { up_recovery_result_free(&result) }
+        let status: Int32 = hardware.path.withCString { hardwarePath in
+            var options = up_typed_recovery_options()
+            options.hardware_path = hardwarePath
+            return up_recovery_run_typed(context, &options, &result)
         }
         #expect(status == 0)
-        let detail = up_last_error(contextValue).map { String(cString: $0) } ?? ""
-        #expect(!detail.isEmpty)
-        // Loading stops after the assets are already validated, so the failure
-        // must come from the CFG walk rather than a corrupt asset.
-        #expect(!detail.contains("gunzip") && !detail.contains("magic"))
+        let detail = up_last_error(context).map { String(cString: $0) } ?? ""
+        #expect(detail.contains("captured FairPlay files"))
     }
 
-    @Test("Capture mappings reject inputs that are not mode-0600 regular files")
+    @Test("Typed recovery rejects inputs that are not mode-0600 regular files")
     func rejectsReadableMapping() throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("unfairplay-recovery-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let hardware = directory.appendingPathComponent("iomac.bin")
-        try Data([0x02, 0x00, 0x5a, 0x00, 0x00, 0x01]).write(to: hardware)
-        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: hardware.path)
+        try write(Data([0x02, 0x00, 0x5a, 0x00, 0x00, 0x01]), to: hardware)
+        let sinf = directory.appendingPathComponent("Info.sinf")
+        try write(Data([0x00, 0x00, 0x00, 0x08, 0x73, 0x69, 0x6e, 0x66]), to: sinf, mode: 0o644)
 
-        let mappings = ["SC Info.sinf=\(hardware.path)"]
-        let pointers = mappings.map { strdup($0) }
-        defer { pointers.forEach { free($0) } }
-        let context = up_context_create(nil)
-        let contextValue = try #require(context)
-        defer { up_context_free(contextValue) }
-        var list = pointers.map { UnsafePointer<CChar>($0) }
-        let status: Int32 = list.withUnsafeMutableBufferPointer { buffer in
+        let context = try #require(up_context_create(nil))
+        defer { up_context_free(context) }
+        var result = up_recovery_result()
+        defer { up_recovery_result_free(&result) }
+        let specifications = "Info.sinf=\(sinf.path)\n"
+        let status: Int32 = specifications.withCString { list in
             hardware.path.withCString { hardwarePath in
-                "/Applications/Synthetic.app/Synthetic".withCString { executable in
-                    var options = up_recovery_options()
-                    options.file_mappings = UnsafePointer(buffer.baseAddress)
-                    options.file_mapping_count = mappings.count
-                    options.hardware_path = hardwarePath
-                    options.executable_path = executable
-                    var assets = up_recovery_assets()
-                    var result = up_recovery_result()
-                    defer { up_recovery_result_free(&result) }
-                    return up_recovery_run(contextValue, &assets, &options, &result)
-                }
+                var options = up_typed_recovery_options()
+                options.file_mappings = list
+                options.hardware_path = hardwarePath
+                return up_recovery_run_typed(context, &options, &result)
             }
         }
         #expect(status == 0)
-        let detail = up_last_error(contextValue).map { String(cString: $0) } ?? ""
-        #expect(detail.contains("recovery asset is empty"))
+        let detail = up_last_error(context).map { String(cString: $0) } ?? ""
+        #expect(detail.contains("mode-0600"))
     }
 }
 
@@ -195,90 +151,5 @@ struct UnfairPlayRecoveryMappingTests {
         #expect(suffixes.contains("/Users/Shared/SC Info/SC Info.shared"))
         #expect(suffixes.contains("/var/db/fpsd/adi/SC Info.adi"))
         #expect(mappings.stateFileCount == 3)
-    }
-}
-
-@Suite("Recovery reference selection")
-struct UnfairPlayRecoveryReferenceTests {
-    private let exactHash = "1e58d37e9602dd0ca5e24b14762063b6c310248b4d3a94272771d815e4ea1784"
-    private let portableHash = "f68e4407e90af5466d2766e1b1c4637260d08cb0518f991e1797ac6c4964439d"
-
-    private func manifest(
-        fairplaydSHA256: String,
-        evaluatorSHA256: String?,
-        path: String = "fairplayd/fairplayd.arm64e"
-    ) -> UnfairPlayEnrollmentManifest {
-        func file(_ path: String, sha256: String = "") -> UnfairPlayEnrollmentManifest.File {
-            .init(path: path, bytes: 0, sha256: sha256, mode: "0600")
-        }
-        return UnfairPlayEnrollmentManifest(
-            schema: "unfairplay-native-enrollment-capture-v1",
-            createdAt: "2026-01-01T00:00:00Z",
-            productVersion: "26A428",
-            buildVersion: "26A428",
-            fairplayd: file(path, sha256: fairplaydSHA256),
-            enrollmentSupport: UnfairPlayFairPlaySupport(
-                profile: "fixture",
-                build: "fixture",
-                status: "fixture",
-                validationBasis: "fixture",
-                recovery: true,
-                decrypt: true,
-                evaluatorProfile: nil,
-                evaluatorSHA256: evaluatorSHA256
-            ),
-            hardwareMAC: file("hardware/iomac.bin"),
-            app: .init(
-                bundleIdentifier: "com.example.synthetic",
-                executable: "Synthetic",
-                executablePath: "Synthetic.app/Synthetic",
-                selector: .init(user: 0, key: 0),
-                selectorID: "00000000:00000000",
-                sinfPath: "app/SC_Info/Synthetic.sinf",
-                targetSINFPath: "Synthetic.sinf",
-                ipaMemberRoot: "Payload/Synthetic.app"
-            ),
-            ipa: nil,
-            files: [],
-            warnings: []
-        )
-    }
-
-    @Test("A capture of the exact build pages in its own fairplayd")
-    func exactBuildUsesCapturedBinary() throws {
-        let reference = try UnfairPlaySetup.recoveryReference(
-            capture: URL(fileURLWithPath: "/tmp/capture"),
-            manifest: manifest(fairplaydSHA256: exactHash.uppercased(), evaluatorSHA256: exactHash)
-        )
-        #expect(reference?.path == "/tmp/capture/fairplayd/fairplayd.arm64e")
-    }
-
-    @Test("A portable build runs against the embedded profile")
-    func portableBuildUsesEmbeddedProfile() throws {
-        let reference = try UnfairPlaySetup.recoveryReference(
-            capture: URL(fileURLWithPath: "/tmp/capture"),
-            manifest: manifest(fairplaydSHA256: portableHash, evaluatorSHA256: exactHash)
-        )
-        #expect(reference == nil)
-    }
-
-    @Test("A capture without an evaluator hash keeps the embedded profile")
-    func missingEvaluatorUsesEmbeddedProfile() throws {
-        let reference = try UnfairPlaySetup.recoveryReference(
-            capture: URL(fileURLWithPath: "/tmp/capture"),
-            manifest: manifest(fairplaydSHA256: exactHash, evaluatorSHA256: nil)
-        )
-        #expect(reference == nil)
-    }
-
-    @Test("A captured fairplayd outside the capture directory is rejected")
-    func unsafeCapturedPathIsRejected() {
-        let manifest = manifest(fairplaydSHA256: exactHash, evaluatorSHA256: exactHash, path: "../fairplayd")
-        #expect(throws: UnfairPlaySetupError.self) {
-            _ = try UnfairPlaySetup.recoveryReference(
-                capture: URL(fileURLWithPath: "/tmp/capture"),
-                manifest: manifest
-            )
-        }
     }
 }

@@ -26,38 +26,6 @@ public struct UnfairPlaySetupRecovery: Sendable {
     }
 }
 
-/// Generated interpreter assets shipped inside `UnfairPlayCore`.
-enum UnfairPlayRecoveryAssets {
-    struct Assets: Sendable {
-        let model: Data
-        let compactProfile: Data
-        let safeExtracted: Data
-        let frame: Data
-        let kernels: Data
-    }
-
-    static func load() throws -> Assets {
-        func asset(_ name: String, _ extension: String) throws -> Data {
-            guard let url = Self.url(name: name, extension: `extension`) else {
-                throw UnfairPlaySetupError.fileOperation("缺少 recovery 资源：\(name).\(`extension`)")
-            }
-            return try Data(contentsOf: url)
-        }
-        return Assets(
-            model: try asset("recovery-model", "gz"),
-            compactProfile: try asset("recovery-compact-cfg", "gz"),
-            safeExtracted: try asset("recovery-safe-extracted", "gz"),
-            frame: try asset("recovery-frame-semantic", "gz"),
-            kernels: try asset("recovery-kernels", "bin")
-        )
-    }
-
-    private static func url(name: String, extension: String) -> URL? {
-        Bundle.module.url(forResource: name, withExtension: `extension`, subdirectory: "Resources")
-            ?? Bundle.module.url(forResource: name, withExtension: `extension`)
-    }
-}
-
 // MARK: - Capture mapping
 
 extension UnfairPlaySetup {
@@ -184,9 +152,7 @@ extension UnfairPlaySetup {
     ) throws -> UnfairPlaySetupRecovery {
         let manifestData = try Data(contentsOf: capture.manifestURL)
         let manifest = try JSONDecoder().decode(UnfairPlayEnrollmentManifest.self, from: manifestData)
-        let bundle = try UnfairPlayRecoveryAssets.load()
         let hardware = capture.directory.appendingPathComponent("hardware/iomac.bin")
-        let reference = try recoveryReference(capture: capture.directory, manifest: manifest)
 
         var failures: [String] = []
         for attempt in [
@@ -201,11 +167,8 @@ extension UnfairPlaySetup {
             try verifyRecoveryInputs(capture: capture.directory, manifest: manifest, mappings: mappings)
             do {
                 let recovered = try runRecovery(
-                    bundle: bundle,
                     mappings: mappings.specifications,
-                    hardwarePath: hardware.path,
-                    executablePath: manifest.app.executablePath,
-                    referencePath: reference?.path
+                    hardwarePath: hardware.path
                 )
                 return UnfairPlaySetupRecovery(
                     model: recovered.model,
@@ -228,35 +191,11 @@ extension UnfairPlaySetup {
         let extractedBlockHits: Int
     }
 
-    /// Selects the binary the recovery engine may page in for the captured
-    /// build. The embedded profile only accepts its own binary, exactly like
-    /// the Go runner: anything else runs against the embedded profile alone.
-    static func recoveryReference(
-        capture: URL,
-        manifest: UnfairPlayEnrollmentManifest
-    ) throws -> URL? {
-        let evaluator = manifest.enrollmentSupport.evaluatorSHA256 ?? ""
-        guard !evaluator.isEmpty,
-              evaluator.caseInsensitiveCompare(manifest.fairplayd.sha256) == .orderedSame else {
-            return nil
-        }
-        let relative = manifest.fairplayd.path
-        let clean = (relative as NSString).standardizingPath
-        guard !relative.isEmpty, !relative.hasPrefix("/"), clean != ".." else {
-            throw UnfairPlaySetupError.recoveryFailed("采集中的 fairplayd 路径不安全")
-        }
-        guard !clean.hasPrefix("../") else {
-            throw UnfairPlaySetupError.recoveryFailed("采集中的 fairplayd 路径不安全")
-        }
-        return capture.appendingPathComponent(clean)
-    }
-
+    /// Runs the structured typed-enrollment recovery against the captured
+    /// files. The mapped entries are newline-separated `suffix=path` pairs.
     private static func runRecovery(
-        bundle: UnfairPlayRecoveryAssets.Assets,
         mappings: [String],
-        hardwarePath: String,
-        executablePath: String,
-        referencePath: String?
+        hardwarePath: String
     ) throws -> RecoveryOutput {
         let context = up_context_create(nil)
         guard let context else {
@@ -264,62 +203,30 @@ extension UnfairPlaySetup {
         }
         defer { up_context_free(context) }
 
-        let duplicated = mappings.map { strdup($0) }
-        defer { duplicated.forEach { free($0) } }
-        var pointers = duplicated.map { UnsafePointer<CChar>($0) }
-
-        return try bundle.model.withUnsafeBytes { model in
-            try bundle.compactProfile.withUnsafeBytes { compact in
-                try bundle.safeExtracted.withUnsafeBytes { extracted in
-                    try bundle.frame.withUnsafeBytes { frame in
-                        try bundle.kernels.withUnsafeBytes { kernels in
-                            try hardwarePath.withCString { hardware in
-                                try executablePath.withCString { executable in
-                                    try (referencePath ?? "").withCString { reference in
-                                        try pointers.withUnsafeMutableBufferPointer { list in
-                                            var assets = up_recovery_assets()
-                                            assets.model_gz = model.bindMemory(to: UInt8.self).baseAddress
-                                            assets.model_gz_length = model.count
-                                            assets.compact_cfg_gz = compact.bindMemory(to: UInt8.self).baseAddress
-                                            assets.compact_cfg_gz_length = compact.count
-                                            assets.safe_extracted_gz = extracted.bindMemory(to: UInt8.self).baseAddress
-                                            assets.safe_extracted_gz_length = extracted.count
-                                            assets.frame_gz = frame.bindMemory(to: UInt8.self).baseAddress
-                                            assets.frame_gz_length = frame.count
-                                            assets.kernels = kernels.bindMemory(to: UInt8.self).baseAddress
-                                            assets.kernels_length = kernels.count
-                                            var options = up_recovery_options()
-                                            options.file_mappings = UnsafePointer(list.baseAddress)
-                                            options.file_mapping_count = mappings.count
-                                            options.hardware_path = hardware
-                                            options.executable_path = executable
-                                            options.reference_path = reference
-                                            options.selection_max_blocks = 0
-                                            var result = up_recovery_result()
-                                            let status = up_recovery_run(context, &assets, &options, &result)
-                                            defer { up_recovery_result_free(&result) }
-                                            guard status == 1, let bytes = result.model else {
-                                                let detail = up_last_error(context).map { String(cString: $0) } ?? ""
-                                                throw UnfairPlaySetupError.recoveryFailed(
-                                                    detail.isEmpty ? "recovery 执行失败" : detail
-                                                )
-                                            }
-                                            let modelData = Data(bytes: bytes, count: result.model_length)
-                                            return RecoveryOutput(
-                                                model: modelData,
-                                                stateSHA256: withUnsafeBytes(of: result.state_sha256) { bytes in
-                                                    String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
-                                                },
-                                                iterations: Int(result.iterations),
-                                                extractedBlockHits: Int(result.extracted_block_hits)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+        let specifications = mappings.joined(separator: "\n")
+        return try specifications.withCString { list in
+            try hardwarePath.withCString { hardware in
+                var options = up_typed_recovery_options()
+                options.file_mappings = list
+                options.hardware_path = hardware
+                var result = up_recovery_result()
+                let status = up_recovery_run_typed(context, &options, &result)
+                defer { up_recovery_result_free(&result) }
+                guard status == 1, let bytes = result.model else {
+                    let detail = up_last_error(context).map { String(cString: $0) } ?? ""
+                    throw UnfairPlaySetupError.recoveryFailed(
+                        detail.isEmpty ? "recovery 执行失败" : detail
+                    )
                 }
+                let modelData = Data(bytes: bytes, count: result.model_length)
+                return RecoveryOutput(
+                    model: modelData,
+                    stateSHA256: withUnsafeBytes(of: result.state_sha256) { bytes in
+                        String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
+                    },
+                    iterations: Int(result.iterations),
+                    extractedBlockHits: Int(result.extracted_block_hits)
+                )
             }
         }
     }

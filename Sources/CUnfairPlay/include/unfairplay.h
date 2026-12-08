@@ -109,38 +109,17 @@ int up_setup_file_sha256(up_context *ctx,
                          char sha256[65],
                          int64_t *bytes);
 
-// MARK: - Native recovery
+// MARK: - Typed enrollment recovery
 
-/// Generated interpreter assets. Every asset is read-only for the duration of
-/// one run; the caller keeps ownership.
+/// Inputs for the structured typed-enrollment recovery used by current macOS
+/// builds. No extracted fairplayd assets are involved.
 typedef struct {
-    const uint8_t *model_gz;
-    size_t model_gz_length;
-    const uint8_t *compact_cfg_gz;
-    size_t compact_cfg_gz_length;
-    const uint8_t *safe_extracted_gz;
-    size_t safe_extracted_gz_length;
-    const uint8_t *frame_gz;
-    size_t frame_gz_length;
-    const uint8_t *kernels;
-    size_t kernels_length;
-} up_recovery_assets;
-
-/// Runtime inputs for one enrollment run. All paths are mode-0600 regular
-/// files, matching the Go reference's private-input contract.
-typedef struct {
-    /// Sorted `suffix=path` pairs matching the virtual files the parser opens.
-    const char *const *file_mappings;
-    size_t file_mapping_count;
+    /// Newline-separated `suffix=path` pairs for the captured `.sinf`, `.supf`,
+    /// `.supp`, and `SC Info.sidb` files.
+    const char *file_mappings;
     /// Six raw bytes, or a `aa:bb:cc:dd:ee:ff` style text address.
     const char *hardware_path;
-    /// Installed executable path written into the account-entry parser.
-    const char *executable_path;
-    /// Exact-build `fairplayd` slice enabling the extracted block table.
-    const char *reference_path;
-    /// Zero selects the default selection budget.
-    int selection_max_blocks;
-} up_recovery_options;
+} up_typed_recovery_options;
 
 typedef struct {
     /// `FPSENR2` enrollment model. Released with `up_recovery_result_free`.
@@ -151,11 +130,10 @@ typedef struct {
     int extracted_block_hits;
 } up_recovery_result;
 
-/// Runs the enrollment CFGs and returns the generated enrollment model.
-int up_recovery_run(up_context *ctx,
-                    const up_recovery_assets *assets,
-                    const up_recovery_options *options,
-                    up_recovery_result *result);
+/// Runs the structured typed-enrollment recovery for current macOS builds.
+int up_recovery_run_typed(up_context *ctx,
+                          const up_typed_recovery_options *options,
+                          up_recovery_result *result);
 
 void up_recovery_result_free(up_recovery_result *result);
 

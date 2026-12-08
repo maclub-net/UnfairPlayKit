@@ -20,11 +20,10 @@ native enrollment pipeline.
 ## Installation
 
 ```swift
-.package(url: "https://github.com/maclub-net/UnfairPlayKit.git", from: "0.2.0")
+.package(url: "https://github.com/maclub-net/UnfairPlayKit.git", from: "0.3.0")
 ```
 
-Import `UnfairPlayCore` for the Swift layer (including resources) or
-`CUnfairPlay` for the C API.
+Import `UnfairPlayCore` for the Swift layer or `CUnfairPlay` for the C API.
 
 ## Usage
 
@@ -126,9 +125,8 @@ let report = store.scan()
 
 ```
 Sources/
-  CUnfairPlay/          C core: IPA/ZIP, SINF/SUPF, Mach-O, license, models, decrypt, recovery
+  CUnfairPlay/          C core: IPA/ZIP, SINF/SUPF, Mach-O, license, models, decrypt, typed recovery
   UnfairPlayCore/       Swift API, manifest, model store, native setup/recovery
-    Resources/          recovery interpreter assets (model, compact CFG, frame, kernels)
 Tests/UnfairPlayCoreTests/
 ```
 
@@ -140,9 +138,9 @@ swift test
 ```
 
 Tests use synthetic fixtures. Account-level artifacts (`*.ipa`, `*.sinf`,
-`*.supf`, hardware MACs, and so on) are never committed; see `.gitignore`. The
-interpreter assets under `Sources/UnfairPlayCore/Resources/` are package
-resources and ship with the package.
+`*.supf`, hardware MACs, and so on) are never committed; see `.gitignore`.
+Recovery runs the structured typed-enrollment pipeline against the captured
+FairPlay files and needs no extracted `fairplayd` assets.
 
 ## Notice
 

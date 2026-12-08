@@ -20,10 +20,7 @@ let package = Package(
         ),
         .target(
             name: "UnfairPlayCore",
-            dependencies: ["CUnfairPlay"],
-            resources: [
-                .copy("Resources")
-            ]
+            dependencies: ["CUnfairPlay"]
         ),
         .testTarget(
             name: "UnfairPlayCoreTests",

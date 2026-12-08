@@ -42,6 +42,10 @@ void up_sha256_release(up_sha256_ctx *ctx);
 /// SHA-1 over a byte range. `output` must hold 20 bytes.
 void up_sha1(const uint8_t *bytes, size_t length, uint8_t output[20]);
 
+/// MD5 over a byte range. `output` must hold 16 bytes. Used by the current
+/// SIDB container footer authentication.
+void up_md5(const uint8_t *bytes, size_t length, uint8_t output[16]);
+
 /// SHA-384 over a byte range. `output` must hold 48 bytes.
 void up_sha384(const uint8_t *bytes, size_t length, uint8_t output[48]);
 
